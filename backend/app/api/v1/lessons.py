@@ -3,6 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
+from app.api.errors import api_error
 from app.core.security import verify_admin_token
 from app.db.models import LessonInstance, LessonStatus
 from app.schemas.lesson import (
@@ -27,7 +28,7 @@ async def cancel_lesson_endpoint(
 ):
     lesson = await cancel_lesson(db, lesson_id, data.mode)
     if not lesson:
-        raise HTTPException(status_code=404, detail="Lesson not found")
+        raise api_error(404, "lesson_not_found", "Lesson not found")
     return {"id": lesson.id, "status": lesson.status.value}
 
 
@@ -39,7 +40,7 @@ async def restore_lesson_endpoint(
 ):
     lesson = await restore_lesson(db, lesson_id)
     if not lesson:
-        raise HTTPException(status_code=404, detail="Lesson not found")
+        raise api_error(404, "lesson_not_found", "Lesson not found")
     return {"id": lesson.id, "status": lesson.status.value}
 
 
@@ -52,7 +53,7 @@ async def move_lesson_endpoint(
 ):
     lesson = await move_lesson(db, lesson_id, data.classroom_id)
     if not lesson:
-        raise HTTPException(status_code=404, detail="Lesson not found")
+        raise api_error(404, "lesson_not_found", "Lesson not found")
     return {"id": lesson.id, "classroom_id": lesson.classroom_id, "status": lesson.status.value}
 
 

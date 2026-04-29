@@ -1,10 +1,12 @@
 from typing import Optional
+from datetime import date, datetime, time
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
+from app.api.errors import api_error
 from app.core.security import verify_admin_token
 from app.db.models import Incident, IncidentClassroom, IncidentStatus, LessonInstance
 from app.schemas.incident import IncidentCreate, IncidentRead, IncidentPreview, IncidentApplyRequest
@@ -63,7 +65,7 @@ async def get_incident_recommendations(
     result = await db.execute(stmt)
     incident = result.scalar_one_or_none()
     if not incident:
-        raise HTTPException(status_code=404, detail="Incident not found")
+        raise api_error(404, "incident_not_found", "Incident not found")
 
     affected = await db.execute(
         select(LessonInstance.id).where(LessonInstance.incident_id == incident_id)
@@ -85,11 +87,17 @@ async def apply_incident_recommendations(
 ):
     from app.services.lessons import apply_assignment
     applied = []
-    for assignment in data.assignments:
-        success = await apply_assignment(db, assignment)
-        applied.append({"lesson_id": assignment.get("lesson_id"), "success": success})
-
-    await db.commit()
+    async with db.begin():
+        await db.execute(text("SET LOCAL TRANSACTION ISOLATION LEVEL SERIALIZABLE"))
+        for assignment in data.assignments:
+            success = await apply_assignment(db, assignment)
+            if not success:
+                raise api_error(
+                    409,
+                    "apply_failed",
+                    f"Failed to apply assignment for lesson {assignment.get('lesson_id')}",
+                )
+            applied.append({"lesson_id": assignment.get("lesson_id"), "success": True})
     return {"applied": applied}
 
 
@@ -101,7 +109,7 @@ async def resolve_incident_endpoint(
 ):
     incident = await resolve_incident(db, incident_id)
     if not incident:
-        raise HTTPException(status_code=404, detail="Incident not found")
+        raise api_error(404, "incident_not_found", "Incident not found")
     return {"id": incident.id, "status": incident.status.value}
 
 
@@ -113,13 +121,15 @@ async def cancel_incident_endpoint(
 ):
     incident = await cancel_incident(db, incident_id)
     if not incident:
-        raise HTTPException(status_code=404, detail="Incident not found")
+        raise api_error(404, "incident_not_found", "Incident not found")
     return {"id": incident.id, "status": incident.status.value}
 
 
 @router.get("")
 async def list_incidents(
     status: Optional[str] = None,
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
     limit: int = 50,
     offset: int = 0,
     db: AsyncSession = Depends(get_db),
@@ -127,6 +137,10 @@ async def list_incidents(
     stmt = select(Incident).order_by(Incident.created_at.desc())
     if status:
         stmt = stmt.where(Incident.status == IncidentStatus(status))
+    if date_from:
+        stmt = stmt.where(Incident.ends_at >= datetime.combine(date_from, time.min))
+    if date_to:
+        stmt = stmt.where(Incident.starts_at <= datetime.combine(date_to, time.max))
     stmt = stmt.offset(offset).limit(limit)
     result = await db.execute(stmt)
     incidents = list(result.scalars().all())

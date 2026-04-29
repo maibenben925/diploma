@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, require_admin
+from app.api.errors import api_error
 from app.core.security import verify_admin_token
 from app.db.models import Classroom
 from app.schemas.classroom import ClassroomCreate, ClassroomUpdate, ClassroomRead
@@ -43,7 +44,7 @@ async def get_classroom(classroom_id: int, db: AsyncSession = Depends(get_db)):
     result = await db.execute(stmt)
     classroom = result.scalar_one_or_none()
     if not classroom:
-        raise HTTPException(status_code=404, detail="Classroom not found")
+        raise api_error(404, "classroom_not_found", "Classroom not found")
     return classroom
 
 
@@ -57,7 +58,7 @@ async def create_classroom(
 
     existing = await db.execute(select(Classroom).where(Classroom.number == data.number))
     if existing.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="Classroom with this number already exists")
+        raise api_error(409, "classroom_already_exists", "Classroom with this number already exists")
 
     building, floor = parse_classroom_number(data.number)
     classroom = Classroom(
@@ -85,7 +86,7 @@ async def update_classroom(
     result = await db.execute(stmt)
     classroom = result.scalar_one_or_none()
     if not classroom:
-        raise HTTPException(status_code=404, detail="Classroom not found")
+        raise api_error(404, "classroom_not_found", "Classroom not found")
 
     if data.capacity is not None:
         classroom.capacity = data.capacity
@@ -111,20 +112,20 @@ async def delete_classroom(
     result = await db.execute(stmt)
     classroom = result.scalar_one_or_none()
     if not classroom:
-        raise HTTPException(status_code=404, detail="Classroom not found")
+        raise api_error(404, "classroom_not_found", "Classroom not found")
 
     from app.db.models import LessonInstance, LessonTemplate, Booking
     li_check = await db.execute(
         select(LessonInstance).where(LessonInstance.classroom_id == classroom_id).limit(1)
     )
     if li_check.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="Classroom has related lessons")
+        raise api_error(409, "classroom_has_related_lessons", "Classroom has related lessons")
 
     b_check = await db.execute(
         select(Booking).where(Booking.classroom_id == classroom_id).limit(1)
     )
     if b_check.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="Classroom has related bookings")
+        raise api_error(409, "classroom_has_related_bookings", "Classroom has related bookings")
 
     await db.delete(classroom)
     await db.commit()

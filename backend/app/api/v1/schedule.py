@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_db
+from app.api.errors import api_error
 from app.db.models import (
     Classroom, LessonInstance, LessonTemplate, LessonTemplateTeacher,
     LessonTemplateGroup, Teacher, Group, Discipline, Incident,
@@ -348,8 +349,7 @@ async def get_lesson(lesson_id: int, db: AsyncSession = Depends(get_db)):
     result = await db.execute(stmt)
     li = result.scalar_one_or_none()
     if not li:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="Lesson not found")
+        raise api_error(404, "lesson_not_found", "Lesson not found")
 
     return await _lesson_detail(db, li)
 

@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
+from app.api.errors import api_error
 from app.core.security import verify_admin_token
 from app.db.models import Group, Teacher, Discipline
 from app.schemas.group import GroupRead, GroupUpdate
@@ -37,7 +38,7 @@ async def update_group(
     result = await db.execute(stmt)
     group = result.scalar_one_or_none()
     if not group:
-        raise HTTPException(status_code=404, detail="Group not found")
+        raise api_error(404, "group_not_found", "Group not found")
     group.student_count = data.student_count
     await db.commit()
     await db.refresh(group)

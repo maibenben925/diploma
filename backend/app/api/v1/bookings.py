@@ -1,15 +1,17 @@
 from __future__ import annotations
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
+from app.api.errors import api_error
 from app.core.security import verify_admin_token
 from app.db.models import Booking, BookingStatus
 from app.schemas.booking import (
     BookingSuggestRequest, BookingSuggestResult,
     BookingCreate, BookingRead, BookingConflictError,
 )
+from app.schemas.recommendation import ApplyRecommendationsRequest
 from app.services.bookings import (
     suggest_classrooms, create_booking, create_draft_booking_with_reschedule,
     confirm_draft_booking, delete_booking,
@@ -31,7 +33,7 @@ async def suggest_booking_classrooms(
     )
 
 
-@router.post("")
+@router.post("", status_code=status.HTTP_201_CREATED)
 async def create_booking_endpoint(
     data: BookingCreate,
     db: AsyncSession = Depends(get_db),
@@ -85,32 +87,21 @@ async def create_booking_with_reschedule(
 @router.post("/{draft_id}/confirm")
 async def confirm_draft_booking_endpoint(
     draft_id: int,
+    data: ApplyRecommendationsRequest,
     db: AsyncSession = Depends(get_db),
     _: str = Depends(verify_admin_token),
 ):
-    from app.schemas.recommendation import ApplyRecommendationItem
-    assignments = []
-
     stmt = select(Booking).where(Booking.id == draft_id)
     result = await db.execute(stmt)
     booking = result.scalar_one_or_none()
     if not booking:
-        raise HTTPException(status_code=404, detail="Draft booking not found")
+        raise api_error(404, "draft_booking_not_found", "Draft booking not found")
 
-    from app.services.incidents import preview_affected_lessons
-    from app.schemas.incident import IncidentCreate
-    from datetime import datetime
-
-    booking_data = IncidentCreate(
-        reason="event",
-        classroom_ids=[booking.classroom_id] if booking.classroom_id else [],
-        starts_at=datetime.combine(booking.date, datetime.min.time()),
-        ends_at=datetime.combine(booking.date, datetime.max.time()),
-    )
+    assignments = [a.model_dump() for a in data.assignments]
 
     booking_result = await confirm_draft_booking(db, draft_id, assignments)
     if not booking_result:
-        raise HTTPException(status_code=409, detail="Failed to confirm draft booking, possibly expired or conflict")
+        raise api_error(409, "confirm_failed", "Failed to confirm draft booking, possibly expired or conflict")
     return {"id": booking_result.id, "status": booking_result.status.value}
 
 
@@ -122,7 +113,7 @@ async def delete_booking_endpoint(
 ):
     success = await delete_booking(db, booking_id)
     if not success:
-        raise HTTPException(status_code=404, detail="Booking not found")
+        raise api_error(404, "booking_not_found", "Booking not found")
 
 
 @router.get("")

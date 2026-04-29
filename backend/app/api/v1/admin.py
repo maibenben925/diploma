@@ -4,6 +4,7 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
+from app.api.errors import api_error
 from app.core.security import verify_admin_token
 from app.db.models import (
     Classroom, Group, Teacher, LessonInstance, LessonTemplate,
@@ -78,6 +79,5 @@ async def revert_changelog_entry(
 ):
     success = await revert_change(db, changelog_id)
     if not success:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail="Cannot revert this change")
+        raise api_error(400, "revert_not_possible", "Cannot revert this change")
     return {"reverted": changelog_id}

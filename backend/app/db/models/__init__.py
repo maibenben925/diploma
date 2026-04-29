@@ -10,6 +10,7 @@ from app.db.models.lesson import (
 from app.db.models.incident import Incident, IncidentClassroom, IncidentReason, IncidentStatus
 from app.db.models.booking import Booking, BookingStatus
 from app.db.models.changelog import ChangeLog, EntityType, ActionType
+from app.db.models.idempotency import IdempotencyRecord
 
 __all__ = [
     "Classroom", "parse_classroom_number",
@@ -22,4 +23,5 @@ __all__ = [
     "Incident", "IncidentClassroom", "IncidentReason", "IncidentStatus",
     "Booking", "BookingStatus",
     "ChangeLog", "EntityType", "ActionType",
+    "IdempotencyRecord",
 ]

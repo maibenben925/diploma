@@ -26,41 +26,57 @@ async def suggest_classrooms(
     required_room_type: str | None = None,
     required_equipment: list[str] | None = None,
 ) -> list[dict]:
-    results = []
+    lt = required_room_type or "practice"
+    required_equipment = set(required_equipment or [])
+
+    # Candidate classroom must be available in every requested pair.
+    pair_candidates: list[dict[int, tuple[Classroom, bool]]] = []
     for pair_num in pair_numbers:
-        lt = required_room_type or "practice"
         candidates = await get_free_classrooms(
             session, target_date, pair_num, lt, expected_capacity
         )
-        for classroom, is_fallback in candidates:
-            daily_load = await get_daily_load(session, classroom.id, target_date)
-            cost_val, breakdown = compute_cost(
-                classroom, None, expected_capacity, lt, is_fallback, None, daily_load
-            )
-            from app.config.assignment_weights import OVER_PENALTY, W_CAPACITY
-            if classroom.capacity and classroom.capacity > expected_capacity:
-                capacity_over_weight = W_CAPACITY * OVER_PENALTY * 3
-                over_diff = classroom.capacity - expected_capacity
-                cost_val += capacity_over_weight * over_diff - W_CAPACITY * OVER_PENALTY * over_diff
+        pair_candidates.append({c.id: (c, is_fallback) for c, is_fallback in candidates})
 
-            results.append({
-                "classroom_id": classroom.id,
-                "number": classroom.number,
-                "building": classroom.building,
-                "floor": classroom.floor,
-                "capacity": classroom.capacity,
-                "room_type": classroom.room_type,
-                "total_cost": cost_val,
-                "short_reason": _short_reason(breakdown),
-            })
+    if not pair_candidates:
+        return []
 
-    seen = {}
-    for r in results:
-        cid = r["classroom_id"]
-        if cid not in seen or r["total_cost"] < seen[cid]["total_cost"]:
-            seen[cid] = r
+    common_ids = set(pair_candidates[0].keys())
+    for candidate_map in pair_candidates[1:]:
+        common_ids &= set(candidate_map.keys())
 
-    sorted_results = sorted(seen.values(), key=lambda x: x["total_cost"])
+    if not common_ids:
+        return []
+
+    from app.config.assignment_weights import OVER_PENALTY, W_CAPACITY
+
+    results = []
+    for classroom_id in common_ids:
+        classroom, is_fallback = pair_candidates[0][classroom_id]
+        classroom_equipment = set(classroom.equipment or [])
+        if required_equipment and not required_equipment.issubset(classroom_equipment):
+            continue
+
+        daily_load = await get_daily_load(session, classroom.id, target_date)
+        cost_val, breakdown = compute_cost(
+            classroom, None, expected_capacity, lt, is_fallback, None, daily_load
+        )
+        if classroom.capacity and classroom.capacity > expected_capacity:
+            capacity_over_weight = W_CAPACITY * OVER_PENALTY * 3
+            over_diff = classroom.capacity - expected_capacity
+            cost_val += capacity_over_weight * over_diff - W_CAPACITY * OVER_PENALTY * over_diff
+
+        results.append({
+            "classroom_id": classroom.id,
+            "number": classroom.number,
+            "building": classroom.building,
+            "floor": classroom.floor,
+            "capacity": classroom.capacity,
+            "room_type": classroom.room_type,
+            "total_cost": cost_val,
+            "short_reason": _short_reason(breakdown),
+        })
+
+    sorted_results = sorted(results, key=lambda x: x["total_cost"])
     return sorted_results[:10]
 
 
@@ -115,6 +131,27 @@ async def check_booking_conflicts(
                 pair_number=pn,
                 lesson={"id": lesson.id, "discipline": discipline_name, "teachers": teacher_names},
             ))
+            continue
+
+        booking_stmt = (
+            select(Booking.id, Booking.title, Booking.pair_numbers)
+            .where(
+                and_(
+                    Booking.classroom_id == classroom_id,
+                    Booking.date == target_date,
+                    Booking.status == BookingStatus.confirmed,
+                )
+            )
+        )
+        booking_result = await session.execute(booking_stmt)
+        booking_rows = booking_result.all()
+        for booking_id, booking_title, booking_pairs in booking_rows:
+            if pn in (booking_pairs or []):
+                conflicts.append(BookingConflictDetail(
+                    pair_number=pn,
+                    lesson={"id": None, "discipline": f"Booking: {booking_title}", "teachers": []},
+                ))
+                break
     return conflicts
 
 
@@ -138,6 +175,7 @@ async def create_booking(session: AsyncSession, data: BookingCreate) -> Booking 
         status=BookingStatus.confirmed,
     )
     session.add(booking)
+    await session.flush()
 
     log = ChangeLog(
         entity_type=EntityType.booking,
